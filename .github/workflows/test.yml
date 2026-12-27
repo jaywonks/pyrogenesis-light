@@ -1,0 +1,69 @@
+name: Windows test
+
+on:
+  push:
+    branches: [main]
+    paths: ['test/**', .github/workflows/test.yml]
+  workflow_dispatch:
+
+permissions:
+  actions: read
+  contents: write
+
+env:
+  BUILD: 52161632822   # the run of "Windows build" to test and publish
+
+jobs:
+  test:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: extension
+      - uses: actions/download-artifact@v4
+        with:
+          name: pyrogenesis-light-win64
+          path: light
+          run-id: ${{ env.BUILD }}
+          github-token: ${{ github.token }}
+
+      - name: Install the official game beside it
+        shell: pwsh
+        run: |
+          $name = '0ad-0.28.0-win64.exe'
+          $base = "https://releases.wildfiregames.com/$name"
+          Invoke-WebRequest $base -OutFile $name
+          $sum = (Invoke-WebRequest "$base.sha256sum").Content
+          if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
+          if ((Get-FileHash $name -Algorithm SHA256).Hash -ne $sum.Trim().Split()[0]) { throw 'Checksum differs.' }
+          Start-Process ".\$name" -ArgumentList '/S', "/D=$pwd\official" -Wait
+          Copy-Item light\pyrogenesis.exe official\binaries\system\pyrogenesis-light.exe
+
+      - name: The same match on both engines
+        shell: pwsh
+        run: ./extension/test/match.ps1
+
+      - name: Change the light on screen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./extension/test/light.ps1
+
+      - name: Keep the results on their own branch
+        if: always()
+        shell: bash
+        run: |
+          cp light/SHA256SUMS.txt results/
+          cd results && git init -q -b test-results && git add -A
+          git -c user.name=tests -c user.email=tests@users.noreply.github.com commit -qm "Results for build $BUILD"
+          git push -f "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}" test-results
+
+      - name: Publish the engine with its source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete r28-light.1 -R "$GITHUB_REPOSITORY" --yes --cleanup-tag || true
+          gh release create r28-light.1 light/* -R "$GITHUB_REPOSITORY" --prerelease --title "Release 28 with changeable light, build 1" \
+            --notes "Unofficial 64-bit Windows engine for 0 A.D. Release 28, with its complete modified source. Not made or endorsed by Wildfire Games."
