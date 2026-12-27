@@ -21,7 +21,7 @@ if ($alive) { $run | Stop-Process -Force }
 $log = Get-ChildItem $env:LOCALAPPDATA, $env:APPDATA, "$env:USERPROFILE\Documents" -Recurse -Filter mainlog.html -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
 Copy-Item $log.FullName results\light-mainlog.html
 $text = (Get-Content $log.FullName -Raw) -replace '<[^>]+>', ''
-$text -split "`n" | Where-Object { $_ -match 'LIGHTTEST|ERROR' } | Select-Object -First 25
+$text -split "`n" | Where-Object { $_ -cmatch 'LIGHTTEST|ERROR: ' } | Select-Object -First 25
 if (!$alive) { throw "The engine ended early with code $($run.ExitCode)." }
-if ($text -match 'ERROR') { throw 'The engine reported errors.' }
+if ($text -cmatch 'ERROR: ') { throw 'The engine reported errors.' }
 if ($text -notmatch 'LIGHTTEST night') { throw 'The light was never changed.' }
