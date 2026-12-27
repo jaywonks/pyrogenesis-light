@@ -1,0 +1,113 @@
+diff -ru a/source/renderer/SkyManager.cpp b/source/renderer/SkyManager.cpp
+--- a/source/renderer/SkyManager.cpp
++++ b/source/renderer/SkyManager.cpp
+@@ -268,6 +268,9 @@
+ 	deviceCommandContext->SetUniform(
+ 		shader->GetBindingSlot(str_transform), transform.AsFloatArray());
+ 
++	// Lets a sky shader follow the light of the hour.
++	g_Renderer.GetSceneRenderer().GetLightEnv().Bind(deviceCommandContext, shader);
++
+ 	const uint32_t stride = m_VertexArray.GetStride();
+ 	const uint32_t firstVertexOffset = m_VertexArray.GetOffset() * stride;
+ 
+diff -ru a/source/renderer/scripting/JSInterface_Renderer.cpp b/source/renderer/scripting/JSInterface_Renderer.cpp
+--- a/source/renderer/scripting/JSInterface_Renderer.cpp
++++ b/source/renderer/scripting/JSInterface_Renderer.cpp
+@@ -19,13 +19,23 @@
+ 
+ #include "JSInterface_Renderer.h"
+ 
++#include "graphics/Color.h"
++#include "graphics/LightEnv.h"
+ #include "graphics/TextureManager.h"
+ #include "ps/CStr.h"
+ #include "ps/CStrIntern.h"
++#include "ps/Game.h"
++#include "ps/World.h"
+ #include "renderer/Renderer.h"
+ #include "renderer/RenderingOptions.h"
++#include "renderer/SceneRenderer.h"
++#include "renderer/SkyManager.h"
++#include "renderer/WaterManager.h"
+ #include "scriptinterface/FunctionWrapper.h"
++#include "scriptinterface/Object.h"
+ 
++#include <algorithm>
++#include <cmath>
+ #include <string>
+ 
+ namespace JSI_Renderer
+@@ -66,6 +76,64 @@
+ 	return g_Renderer.GetTextureManager().TextureExists(filename);
+ }
+ 
++namespace
++{
++bool ReadNumber(const ScriptRequest& rq, JS::HandleValue settings, const char* name, float low, float high, float& target)
++{
++	if (!Script::HasProperty(rq, settings, name))
++		return false;
++	float value{0.0f};
++	if (!Script::GetProperty(rq, settings, name, value) || !std::isfinite(value))
++		return false;
++	target = std::clamp(value, low, high);
++	return true;
++}
++
++void ReadColor(const ScriptRequest& rq, JS::HandleValue settings, const char* name, RGBColor& target)
++{
++	if (!Script::HasProperty(rq, settings, name))
++		return;
++	CColor color;
++	if (!Script::GetProperty(rq, settings, name, color) || !std::isfinite(color.r) || !std::isfinite(color.g) || !std::isfinite(color.b))
++		return;
++	target = RGBColor{std::clamp(color.r, 0.0f, 4.0f), std::clamp(color.g, 0.0f, 4.0f), std::clamp(color.b, 0.0f, 4.0f)};
++}
++} // anonymous namespace
++
++/**
++ * Change the light of the running match. Purely visual: the simulation never sees these values.
++ * Only the given properties change. They have the names and units of a map's Environment.
++ */
++void SetLightEnvironment(const ScriptRequest& rq, JS::HandleValue settings)
++{
++	if (!g_Game || !settings.isObject())
++		return;
++
++	float value{0.0f};
++	if (ReadNumber(rq, settings, "SunElevation", -1.5708f, 1.5708f, value))
++		g_LightEnv.SetElevation(value);
++	if (ReadNumber(rq, settings, "SunRotation", -100.0f, 100.0f, value))
++		g_LightEnv.SetRotation(value);
++
++	ReadColor(rq, settings, "SunColor", g_LightEnv.m_SunColor);
++	ReadColor(rq, settings, "AmbientColor", g_LightEnv.m_AmbientColor);
++	ReadColor(rq, settings, "FogColor", g_LightEnv.m_FogColor);
++	ReadNumber(rq, settings, "FogFactor", 0.0f, 1.0f, g_LightEnv.m_FogFactor);
++	ReadNumber(rq, settings, "FogThickness", 0.0f, 1.0f, g_LightEnv.m_FogMax);
++	ReadNumber(rq, settings, "Brightness", -1.0f, 1.0f, g_LightEnv.m_Brightness);
++	ReadNumber(rq, settings, "Contrast", 0.0f, 4.0f, g_LightEnv.m_Contrast);
++	ReadNumber(rq, settings, "Saturation", 0.0f, 4.0f, g_LightEnv.m_Saturation);
++	ReadNumber(rq, settings, "Bloom", 0.0f, 1.0f, g_LightEnv.m_Bloom);
++
++	WaterManager& water = g_Renderer.GetSceneRenderer().GetWaterManager();
++	RGBColor color{water.m_WaterColor.r, water.m_WaterColor.g, water.m_WaterColor.b};
++	ReadColor(rq, settings, "WaterColor", color);
++	water.m_WaterColor = CColor{color.X, color.Y, color.Z, 1.0f};
++	color = RGBColor{water.m_WaterTint.r, water.m_WaterTint.g, water.m_WaterTint.b};
++	ReadColor(rq, settings, "WaterTint", color);
++	water.m_WaterTint = CColor{color.X, color.Y, color.Z, 1.0f};
++}
++
+ #define REGISTER_BOOLEAN_SCRIPT_SETTING(NAME) \
+ ScriptFunction::Register<&Get##NAME##Enabled>(rq, "Renderer_Get" #NAME "Enabled"); \
+ ScriptFunction::Register<&Set##NAME##Enabled>(rq, "Renderer_Set" #NAME "Enabled");
+@@ -76,6 +144,7 @@
+ 	ScriptFunction::Register<&TextureExists>(rq, "TextureExists");
+ 	ScriptFunction::Register<&GetRenderDebugMode>(rq, "Renderer_GetRenderDebugMode");
+ 	ScriptFunction::Register<&SetRenderDebugMode>(rq, "Renderer_SetRenderDebugMode");
++	ScriptFunction::Register<&SetLightEnvironment>(rq, "Renderer_SetLightEnvironment");
+ 	REGISTER_BOOLEAN_SCRIPT_SETTING(DisplayFrustum);
+ 	REGISTER_BOOLEAN_SCRIPT_SETTING(DisplayShadowsFrustum);
+ }

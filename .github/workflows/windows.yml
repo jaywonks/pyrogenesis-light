@@ -1,0 +1,103 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  UPSTREAM: https://gitea.wildfiregames.com/0ad/0ad.git
+  COMMIT: a2cae4d69f
+  BRANCH: release-0.28.0
+  HOSTTYPE: amd64
+  GIT_LFS_SKIP_SMUDGE: 1
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: extension
+
+      - name: Fetch the official Release 28 source
+        shell: bash
+        run: |
+          git config --global core.autocrlf false
+          git config --global core.longpaths true
+          git clone --filter=blob:none --no-checkout "$UPSTREAM" engine
+          cd engine
+          git checkout --detach "$COMMIT"
+          git log -1 --format='%H %cd %s'
+
+      - name: Apply the extension
+        shell: bash
+        working-directory: engine
+        run: |
+          git apply --check --ignore-whitespace ../extension/light.patch
+          git apply --ignore-whitespace ../extension/light.patch
+          git diff --stat
+
+      - name: Fetch the official Windows libraries
+        shell: cmd
+        working-directory: engine\libraries
+        run: |
+          where svn || choco install sliksvn -y --no-progress
+          set "PATH=%PATH%;C:\Program Files\SlikSvn\bin"
+          call get-windows-libs.bat --amd64
+
+      - name: Generate the project files
+        shell: cmd
+        working-directory: engine\build\workspaces
+        run: call update-workspaces.bat --without-atlas --without-tests
+
+      - uses: microsoft/setup-msbuild@v2
+
+      - name: Build
+        shell: cmd
+        working-directory: engine\build\workspaces\vs2022
+        run: msbuild pyrogenesis.sln /p:Configuration=Release /p:PlatformToolset=v143 /t:pyrogenesis /m /nologo /clp:Summary;ErrorsOnly /v:minimal
+
+      - name: Install the official game to test against
+        shell: pwsh
+        run: |
+          $name = '0ad-0.28.0-win64.exe'
+          $base = "https://releases.wildfiregames.com/$name"
+          Invoke-WebRequest $base -OutFile $name
+          $sum = (Invoke-WebRequest "$base.sha256sum").Content
+          if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
+          if ((Get-FileHash $name -Algorithm SHA256).Hash -ne $sum.Trim().Split()[0]) { throw 'Checksum differs.' }
+          Start-Process ".\$name" -ArgumentList '/S', "/D=$pwd\official" -Wait
+          Get-ChildItem official\binaries\system | Select-Object Name, Length
+
+      - name: Play a short match without graphics
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem engine\binaries\system -Filter 'pyrogenesis*.exe' | Select-Object -First 1
+          Copy-Item $exe.FullName official\binaries\system\pyrogenesis-light.exe
+          $run = Start-Process official\binaries\system\pyrogenesis-light.exe -PassThru -ArgumentList `
+            '-mod=public', '-autostart-nonvisual', '-autostart=random/mainland', '-autostart-size=128', '-autostart-players=2', '-autostart-ai=1:petra', '-autostart-ai=2:petra'
+          Start-Sleep 90
+          if ($run.HasExited) { throw "The engine ended early with code $($run.ExitCode)." }
+          $run | Stop-Process
+          Get-ChildItem $env:LOCALAPPDATA, "$env:USERPROFILE\Documents" -Recurse -Filter mainlog.html -ErrorAction SilentlyContinue | Get-Content -Tail 15
+
+      - name: Collect the engine and its source
+        shell: bash
+        run: |
+          mkdir -p out
+          cp engine/binaries/system/pyrogenesis*.exe out/
+          cp engine/license_gpl-2.0.txt extension/README.md extension/light.patch out/
+          (cd engine && git ls-files source build libraries license_*.txt LICENSE.md | tar -czf ../out/modified-source.tar.gz -T -)
+          (cd out && sha256sum * | tee SHA256SUMS.txt)
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: pyrogenesis-light-win64
+          path: out
+          if-no-files-found: warn
