@@ -11,7 +11,7 @@ Accepted: `SunElevation`, `SunRotation`, `SunColor`, `AmbientColor`, `FogColor`,
 `Brightness`, `Contrast`, `Saturation`, `Bloom`, `WaterColor`, `WaterTint`. Only what is given changes. It is purely
 visual and never touches the simulation. The light is also handed to the sky shader.
 
-`light.patch` is the whole change. The workflow fetches the official source, applies it, builds the 64-bit Windows
+`light.patch` is the whole change; `test` holds a few lines that try it out. The workflow fetches the official source, applies it, builds the 64-bit Windows
 engine and stores the engine together with its complete modified source.
 
 This is an unofficial build, not made or endorsed by Wildfire Games. GPL 2.0 or later, like the engine.

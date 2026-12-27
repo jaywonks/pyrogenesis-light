@@ -62,30 +62,6 @@ jobs:
         working-directory: engine\build\workspaces\vs2022
         run: msbuild pyrogenesis.sln /p:Configuration=Release /p:PlatformToolset=v143 /t:pyrogenesis /m /nologo /clp:Summary;ErrorsOnly /v:minimal
 
-      - name: Install the official game to test against
-        shell: pwsh
-        run: |
-          $name = '0ad-0.28.0-win64.exe'
-          $base = "https://releases.wildfiregames.com/$name"
-          Invoke-WebRequest $base -OutFile $name
-          $sum = (Invoke-WebRequest "$base.sha256sum").Content
-          if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
-          if ((Get-FileHash $name -Algorithm SHA256).Hash -ne $sum.Trim().Split()[0]) { throw 'Checksum differs.' }
-          Start-Process ".\$name" -ArgumentList '/S', "/D=$pwd\official" -Wait
-          Get-ChildItem official\binaries\system | Select-Object Name, Length
-
-      - name: Play a short match without graphics
-        shell: pwsh
-        run: |
-          $exe = Get-ChildItem engine\binaries\system -Filter 'pyrogenesis*.exe' | Select-Object -First 1
-          Copy-Item $exe.FullName official\binaries\system\pyrogenesis-light.exe
-          $run = Start-Process official\binaries\system\pyrogenesis-light.exe -PassThru -ArgumentList `
-            '-mod=public', '-autostart-nonvisual', '-autostart=random/mainland', '-autostart-size=128', '-autostart-players=2', '-autostart-ai=1:petra', '-autostart-ai=2:petra'
-          Start-Sleep 90
-          if ($run.HasExited) { throw "The engine ended early with code $($run.ExitCode)." }
-          $run | Stop-Process
-          Get-ChildItem $env:LOCALAPPDATA, "$env:USERPROFILE\Documents" -Recurse -Filter mainlog.html -ErrorAction SilentlyContinue | Get-Content -Tail 15
-
       - name: Collect the engine and its source
         shell: bash
         run: |
@@ -101,3 +77,44 @@ jobs:
           name: pyrogenesis-light-win64
           path: out
           if-no-files-found: warn
+
+  test:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: extension
+      - uses: actions/download-artifact@v4
+        with:
+          name: pyrogenesis-light-win64
+          path: light
+
+      - name: Install the official game beside it
+        shell: pwsh
+        run: |
+          $name = '0ad-0.28.0-win64.exe'
+          $base = "https://releases.wildfiregames.com/$name"
+          Invoke-WebRequest $base -OutFile $name
+          $sum = (Invoke-WebRequest "$base.sha256sum").Content
+          if ($sum -is [byte[]]) { $sum = [Text.Encoding]::ASCII.GetString($sum) }
+          if ((Get-FileHash $name -Algorithm SHA256).Hash -ne $sum.Trim().Split()[0]) { throw 'Checksum differs.' }
+          Start-Process ".\$name" -ArgumentList '/S', "/D=$pwd\official" -Wait
+          Copy-Item light\pyrogenesis.exe official\binaries\system\pyrogenesis-light.exe
+
+      - name: The same match on both engines
+        shell: pwsh
+        run: ./extension/test/match.ps1
+
+      - name: Change the light on screen
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: ./extension/test/light.ps1
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: test-results
+          path: results

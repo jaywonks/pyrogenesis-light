@@ -1,0 +1,7 @@
+{
+	"name": "lighttest",
+	"version": "0.0.1",
+	"label": "Light test",
+	"description": "Checks Engine.Renderer_SetLightEnvironment.",
+	"dependencies": ["0ad=0.28.0"]
+}
